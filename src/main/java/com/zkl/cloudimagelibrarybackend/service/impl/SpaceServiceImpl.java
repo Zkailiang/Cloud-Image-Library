@@ -7,6 +7,7 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.zkl.cloudimagelibrarybackend.constant.SpaceConstant;
 import com.zkl.cloudimagelibrarybackend.exception.BusinessException;
 import com.zkl.cloudimagelibrarybackend.exception.ErrorCode;
 import com.zkl.cloudimagelibrarybackend.exception.ThrowUtils;
@@ -44,8 +45,6 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
     @Resource
     private UserService userService;
     @Resource
-    private SpaceService spaceService;
-    @Resource
     private TransactionTemplate transactionTemplate;
 
     /**
@@ -61,10 +60,10 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
         // 转换实体类和 DTO
         Space space = new Space();
         BeanUtil.copyProperties(spaceAddRequest, space);
-        if (StrUtil.isBlank(space.getSpaceName())){
+        if (StrUtil.isBlank(spaceAddRequest.getSpaceName())){
             space.setSpaceName("默认空间");
         }
-        if(space.getSpaceLevel() == null){
+        if(spaceAddRequest.getSpaceLevel() == null){
             space.setSpaceLevel(SpaceLevelEnum.COMMON.getValue());
         }
         // 填充容量和大小
@@ -75,7 +74,7 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
         Long userId = loginUser.getId();
         space.setUserId(userId);
         // 创建空间不是普通等级且用户不是管理员
-        if(SpaceLevelEnum.COMMON.getValue() != space.getSpaceLevel() && !userService.isAdmin(loginUser)){
+        if(SpaceLevelEnum.COMMON.getValue() != spaceAddRequest.getSpaceLevel() && !userService.isAdmin(loginUser)){
             throw new BusinessException(ErrorCode.NO_AUTH_ERROR,"无权限创建指定级别的空间");
         }
         // 4.控制同一用户只能创建一个私有空间
@@ -134,6 +133,8 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
     public SpaceVO getSpaceVO(Space space, HttpServletRequest request) {
         // 对象转封装类
         SpaceVO spaceVO = SpaceVO.objToVo(space);
+        // 默认空间类型（后续团队空间可在此处补充判定逻辑）
+        spaceVO.setSpaceType(SpaceConstant.SPACE_TYPE_PRIVATE);
         // 关联查询用户信息
         Long userId = space.getUserId();
         if (userId != null && userId > 0) {
@@ -141,7 +142,32 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
             UserVO userVO = userService.getUserVO(user);
             spaceVO.setUser(userVO);
         }
+        // 填充当前登录用户的权限列表
+        User loginUser = null;
+        try {
+            loginUser = userService.getLoginUser(request);
+        } catch (Exception e) {
+            // 未登录时返回空权限列表
+        }
+        spaceVO.setPermissionList(buildPermissionList(space, loginUser));
         return spaceVO;
+    }
+
+    private List<String> buildPermissionList(Space space, User loginUser) {
+        if (space == null || loginUser == null) {
+            return Collections.emptyList();
+        }
+        boolean isOwner = Objects.equals(space.getUserId(), loginUser.getId());
+        if (isOwner || userService.isAdmin(loginUser)) {
+            return Arrays.asList(
+                    SpaceConstant.PERMISSION_SPACE_USER_MANAGE,
+                    SpaceConstant.PERMISSION_PICTURE_VIEW,
+                    SpaceConstant.PERMISSION_PICTURE_UPLOAD,
+                    SpaceConstant.PERMISSION_PICTURE_EDIT,
+                    SpaceConstant.PERMISSION_PICTURE_DELETE
+            );
+        }
+        return Collections.singletonList(SpaceConstant.PERMISSION_PICTURE_VIEW);
     }
 
     @Override
@@ -153,10 +179,18 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
         }
         // 对象列表 => 封装对象列表
         List<SpaceVO> spaceVOList = spaceList.stream().map(SpaceVO::objToVo).collect(Collectors.toList());
+        // 获取登录用户（用于权限填充）
+        User loginUser = null;
+        try {
+            loginUser = userService.getLoginUser(request);
+        } catch (Exception e) {
+            // 未登录时忽略权限填充
+        }
         // 1.关联查询用户信息
         Set<Long> userIdSet = spaceList.stream().map(Space::getUserId).collect(Collectors.toSet());
         Map<Long, List<User>> userIdUserListMap = userService.listByIds(userIdSet).stream().collect(Collectors.groupingBy(User::getId));
         // 填充信息
+        User finalLoginUser = loginUser;
         spaceVOList.forEach(spaceVO -> {
             Long userId = spaceVO.getUserId();
             User user = null;
@@ -164,6 +198,8 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
                 user = userIdUserListMap.get(userId).get(0);
             }
             spaceVO.setUser(userService.getUserVO(user));
+            spaceVO.setSpaceType(SpaceConstant.SPACE_TYPE_PRIVATE);
+            spaceVO.setPermissionList(buildPermissionList(SpaceVO.voToObj(spaceVO), finalLoginUser));
         });
         spaceVOPage.setRecords(spaceVOList);
         return spaceVOPage;
@@ -194,6 +230,7 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
 
     @Override
     public void fillSpaceBySpaceLevel(Space space) {
+        // 根据空间级别，自动填充限额
         SpaceLevelEnum spaceLevelEnum = SpaceLevelEnum.getEnumByValue(space.getSpaceLevel());
         if (spaceLevelEnum != null){
             long maxSize = spaceLevelEnum.getMaxSize();

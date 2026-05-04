@@ -99,7 +99,7 @@ public class SpaceController {
      */
     @PostMapping("/update")
     @AuthCheck(mustRole = UserConstant.ADMIN_ROLE)
-    public BaseResponse<Boolean> updateSpace(@RequestBody SpaceUpdateRequest spaceUpdateRequest, HttpServletRequest request) {
+    public BaseResponse<Boolean> updateSpace(@RequestBody SpaceUpdateRequest spaceUpdateRequest) {
         if (spaceUpdateRequest == null || spaceUpdateRequest.getId() <= 0) {
             throw new BusinessException(ErrorCode.PARAMS_ERROR);
         }
@@ -217,6 +217,10 @@ public class SpaceController {
         return ResultUtils.success(true);
     }
 
+    /**
+     * 空间级别对象列表
+     * @return
+     */
     @GetMapping("/list/level")
     public BaseResponse<List<SpaceLevel>> listSpaceLevel(){
         List<SpaceLevel> spaceLevelList = Arrays.stream(SpaceLevelEnum.values())
@@ -224,8 +228,7 @@ public class SpaceController {
                         spaceLevelEnum.getValue(),
                         spaceLevelEnum.getText(),
                         spaceLevelEnum.getMaxCount(),
-                        spaceLevelEnum.getMaxSize()
-                ))
+                        spaceLevelEnum.getMaxSize()))
                 .collect(Collectors.toList());
         return ResultUtils.success(spaceLevelList);
     }
